@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <title>卵巢癌铂类耐药风险预测系统 - 北京妇产医院</title>
+    <script src="https://cdn.sheetjs.com/xlsx-0.20.0/package/dist/xlsx.full.min.js"></script>
+    <style>
+        :root { --primary-color: #1a73e8; --success-color: #2e7d32; --danger-color: #d32f2f; }
+        body { font-family: 'PingFang SC', 'Microsoft YaHei', sans-serif; background-color: #f8f9fa; margin: 0; padding: 20px; }
+        
+        .header { text-align: center; margin-bottom: 25px; }
+        .main-container { display: flex; gap: 20px; max-width: 1200px; margin: 0 auto; align-items: stretch; }
+        
+        /* 左右等宽卡片 */
+        .card { 
+            background: white; border-radius: 12px; box-shadow: 0 4px 12px rgba(0,0,0,0.1); 
+            padding: 25px; flex: 1; display: flex; flex-direction: column; min-width: 0; 
+        }
+        h3 { margin-top: 0; color: var(--primary-color); border-bottom: 2px solid #eee; padding-bottom: 10px; font-size: 18px; }
+        
+        /* 输入组对齐 */
+        .input-group { margin-bottom: 12px; }
+        label { display: block; margin-bottom: 5px; font-weight: bold; color: #444; font-size: 13px; }
+        input { width: 100%; padding: 10px; border: 1px solid #ddd; border-radius: 6px; box-sizing: border-box; font-size: 14px; }
+        
+        /* 按钮对齐 */
+        .btn { width: 100%; padding: 12px; border: none; border-radius: 6px; cursor: pointer; font-size: 15px; font-weight: bold; transition: 0.3s; margin-top: 10px; }
+        .btn-primary { background: var(--primary-color); color: white; }
+        .btn-success { background: var(--success-color); color: white; display: none; }
+        .btn:hover { opacity: 0.9; }
+
+        /* 结果展示区控制 */
+        #single-result { margin-top: 15px; padding: 15px; border-radius: 8px; display: none; text-align: center; flex-grow: 1; display: flex; flex-direction: column; justify-content: center; }
+        
+        /* 批量上传与预览区高度控制 */
+        .upload-area { border: 2px dashed #bbb; padding: 20px; text-align: center; border-radius: 8px; cursor: pointer; background: #fafafa; margin-bottom: 15px; }
+        .upload-area.dragover { border-color: var(--primary-color); background: #e3f2fd; }
+        
+        /* 限制预览表格高度，使其不撑开卡片 */
+        .table-wrapper { flex: 1; overflow: auto; border: 1px solid #eee; border-radius: 6px; background: #fff; min-height: 200px; max-height: 350px; }
+        table { width: 100%; border-collapse: collapse; font-size: 12px; }
+        th { background: #f4f4f4; position: sticky; top: 0; padding: 10px; border-bottom: 1px solid #eee; z-index: 5; }
+        td { padding: 8px; border-bottom: 1px solid #f9f9f9; text-align: center; white-space: nowrap; }
+        
+        .tag { padding: 2px 6px; border-radius: 4px; color: white; font-size: 11px; font-weight: bold; display: inline-block; min-width: 60px; }
+        .footer { text-align: center; margin-top: 40px; padding: 20px; color: #888; font-size: 13px; border-top: 1px solid #ddd; }
+    </style>
+</head>
+<body>
+
+<div class="header">
+    <h2>卵巢癌铂类耐药风险预测工具</h2>
+    <p style="color: #666; font-size: 14px;">基于4蛋白预测模型制作</p>
+</div>
+
+<div class="main-container">
+    <div class="card">
+        <h3>单样本实时评估</h3>
+        <div class="input-group"><label>患者 ID</label><input type="text" id="s_id" placeholder="输入编号"></div>
+        <div class="input-group"><label>CYREN (MRI)</label><input type="number" id="s_cyren" step="0.01"></div>
+        <div class="input-group"><label>PRKDC</label><input type="number" id="s_prkdc" step="0.01"></div>
+        <div class="input-group"><label>MORF4L1</label><input type="number" id="s_morf" step="0.01"></div>
+        <div class="input-group"><label>ZMYND8</label><input type="number" id="s_zmynd" step="0.01"></div>
+        <button class="btn btn-primary" onclick="calcSingle()">开始评估</button>
+        
+        <div id="single-result" style="display:none;">
+            <div id="res-id" style="font-size: 12px; opacity: 0.8; margin-bottom: 5px;"></div>
+            <div id="res-prob" style="font-size: 28px; font-weight: bold;"></div>
+            <div id="res-text" style="font-size: 15px; font-weight: bold;"></div>
+        </div>
+    </div>
+
+    <div class="card">
+        <h3>批量数据处理</h3>
+        <div class="upload-area" id="dropZone">
+            <p id="file-tip" style="margin: 5px 0; font-size: 14px;">拖拽 Excel 到此处上传</p>
+            <p style="font-size: 11px; color: #999;">支持列：患者ID, CYREN, PRKDC, MORF4L1, ZMYND8</p>
+            <input type="file" id="fileInput" hidden accept=".xlsx, .xls, .csv">
+        </div>
+
+        <div class="table-wrapper">
+            <table id="resultTable">
+                <thead id="thead"></thead>
+                <tbody id="tbody"></tbody>
+            </table>
+        </div>
+        
+        <button class="btn btn-success" id="downloadBtn" onclick="exportExcel()">导出结果报告 (.xlsx)</button>
+    </div>
+</div>
+
+<div class="footer">
+    © 首都医科大学附属北京妇产医院
+</div>
+
+<script>
+    const MODEL = { intercept: -1.758803, b1: -14.614358, b2: -5.439471, b3: 41.330280, b4: -18.090306 };
+
+    function calculate(g1, g2, g3, g4) {
+        const logit = MODEL.intercept + (MODEL.b1 * g1) + (MODEL.b2 * g2) + (MODEL.b3 * g3) + (MODEL.b4 * g4);
+        const p = 1 / (1 + Math.exp(-logit));
+        let level = p < 0.3 ? {t: "敏感", c: "#2e7d32", b: "#e8f5e9"} : 
+                    (p < 0.6 ? {t: "中等", c: "#ed6c02", b: "#fff3e0"} : 
+                               {t: "耐药", c: "#d32f2f", b: "#ffebee"});
+        return { prob: (p * 100).toFixed(1) + "%", ...level };
+    }
+
+    function calcSingle() {
+        const id = document.getElementById('s_id').value || "未命名";
+        const v1 = parseFloat(document.getElementById('s_cyren').value) || 0;
+        const v2 = parseFloat(document.getElementById('s_prkdc').value) || 0;
+        const v3 = parseFloat(document.getElementById('s_morf').value) || 0;
+        const v4 = parseFloat(document.getElementById('s_zmynd').value) || 0;
+        const res = calculate(v1, v2, v3, v4);
+        const box = document.getElementById('single-result');
+        box.style.display = 'flex'; box.style.backgroundColor = res.b; box.style.color = res.c;
+        document.getElementById('res-id').innerText = "ID: " + id;
+        document.getElementById('res-prob').innerText = res.prob;
+        document.getElementById('res-text').innerText = "预测结果：" + res.t;
+    }
+
+    const dropZone = document.getElementById('dropZone');
+    const fileInput = document.getElementById('fileInput');
+
+    dropZone.addEventListener('click', () => fileInput.click());
+    fileInput.addEventListener('change', (e) => handleFile(e.target.files[0]));
+    dropZone.addEventListener('dragover', (e) => { e.preventDefault(); dropZone.classList.add('dragover'); });
+    ['dragleave', 'dragend', 'drop'].forEach(ev => dropZone.addEventListener(ev, () => dropZone.classList.remove('dragover')));
+    dropZone.addEventListener('drop', (e) => { e.preventDefault(); handleFile(e.dataTransfer.files[0]); });
+
+    let resultData = [];
+
+    function handleFile(file) {
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = (e) => {
+            const data = new Uint8Array(e.target.result);
+            const wb = XLSX.read(data, {type: 'array'});
+            const raw = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]]);
+            processData(raw);
+        };
+        reader.readAsArrayBuffer(file);
+    }
+
+    function processData(raw) {
+        resultData = raw.map(row => {
+            const getV = (arr) => {
+                const k = Object.keys(row).find(key => arr.includes(key.toString().trim().toUpperCase()));
+                return k ? parseFloat(row[k]) : 0;
+            };
+            const idKey = Object.keys(row).find(k => ["患者ID", "ID", "编号", "PATIENT ID"].includes(k.toString().trim().toUpperCase()));
+            const id = idKey ? row[idKey] : "Unknown";
+            
+            const g1 = getV(["CYREN", "MRI"]), g2 = getV(["PRKDC"]), g3 = getV(["MORF4L1", "MORF"]), g4 = getV(["ZMYND8", "ZMYND"]);
+            const res = calculate(g1, g2, g3, g4);
+            
+            return { "患者ID": id, "耐药概率": res.prob, "评估": res.t, "C1": g1, "C2": g2, "C3": g3, "C4": g4, "_color": res.c };
+        });
+        renderTable();
+        document.getElementById('downloadBtn').style.display = 'block';
+        document.getElementById('file-tip').innerText = "分析成功 (" + resultData.length + "条)";
+    }
+
+    function renderTable() {
+        const thead = document.getElementById('thead');
+        const tbody = document.getElementById('tbody');
+        thead.innerHTML = "<tr><th>ID</th><th>概率</th><th>结果</th></tr>"; // 缩减表头展示
+        tbody.innerHTML = "";
+        resultData.forEach(row => {
+            tbody.innerHTML += `<tr>
+                <td>${row["患者ID"]}</td>
+                <td>${row["耐药概率"]}</td>
+                <td><span class="tag" style="background:${row._color}">${row["评估"]}</span></td>
+            </tr>`;
+        });
+    }
+
+    function exportExcel() {
+        const out = resultData.map(({_color, C1, C2, C3, C4, ...rest}) => {
+            // 导出时还原列名
+            return { ...rest, "CYREN": C1, "PRKDC": C2, "MORF4L1": C3, "ZMYND8": C4 };
+        });
+        const ws = XLSX.utils.json_to_sheet(out);
+        const wb = XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(wb, ws, "预测结果");
+        XLSX.writeFile(wb, "预测报告.xlsx");
+    }
+</script>
+</body>
+</html>
